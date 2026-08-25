@@ -1,0 +1,11 @@
+# Keys default to $HOME/.technocore-did/ — but guard against accidental commits
+# if someone sets TECHNOCORE_DID_DIR=. or drops keys in the repo.
+.technocore-did/
+*.pem
+did.txt
+ledger.jsonl
+
+# Editor/OS junk
+.DS_Store
+*.swp
+node_modules/
