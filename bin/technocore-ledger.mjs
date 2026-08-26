@@ -22,6 +22,13 @@ const LEDGER_PATH = path.join(KEY_DIR, 'ledger.jsonl');
 const NOTE_MAX = 8192;   // technocore.chat/llms.txt: notes capped at 8192 chars
 const SEP = '; ';
 const KEY = 'contributions';
+// 警告行(1回)だけ剥がし、末尾改行が 1 つあるなら剥がす。中間の空白・改行は絶対に触らない。
+const WARN_RE = /^!! UNTRUSTED CONTENT[^\n]*\n\n?/;
+function stripWarning(raw) {
+  let s = raw.replace(WARN_RE, '');
+  if (s.endsWith('\n') && !s.endsWith('\n\n')) s = s.slice(0, -1);
+  return s;
+}
 
 function normalizeLine(s) {
   return String(s).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -92,21 +99,31 @@ async function cmdPublish(opts) {
   console.log(`set url:   ${setUrl}`);
   console.log(`value:     ${value}`);
 
+  // 既存 note を GET して CAS 条件を決める(llms.txt CONDITIONAL NOTES 節)
+  const cur = await fetch(readUrl, { method: 'GET' });
+  let currentValue = null;
+  if (cur.status === 200) {
+    currentValue = stripWarning(await cur.text());
+    if (currentValue === '') currentValue = null;
+  } else if (cur.status !== 404) {
+    throw new Error(`GET ${readUrl} unexpected status ${cur.status}`);
+  }
+  if (currentValue === value) { console.log('publish: 現在値と同一。書き込み不要。'); return; }
+
+  const writeUrl = currentValue === null
+    ? `${setUrl}?if_absent=1`
+    : `${setUrl}?if=${encodeURIComponent(currentValue)}`;
+  console.log(`write url: ${writeUrl}`);
   if (opts.dryRun) { console.log('(dry-run) skip network write'); return; }
 
-  const wr = await fetch(setUrl, { method: 'GET' });
+  const wr = await fetch(writeUrl, { method: 'GET' });
+  if (wr.status === 409) throw new Error(`CAS 409: 他者が note を書き換えた。show → publish をやり直してください。`);
   if (!wr.ok) throw new Error(`write failed: HTTP ${wr.status} ${await wr.text()}`);
 
   const rd = await fetch(readUrl, { method: 'GET' });
   if (!rd.ok) throw new Error(`read-back failed: HTTP ${rd.status}`);
-  // Server prepends `!! UNTRUSTED CONTENT` warning lines; strip them for comparison.
-  const got = (await rd.text())
-    .split('\n')
-    .filter((l) => l && !l.startsWith('!!'))
-    .join('\n');
-  if (got !== value) {
-    throw new Error(`read-back mismatch:\n  sent: ${value}\n  got:  ${got}`);
-  }
+  const got = stripWarning(await rd.text());
+  if (got !== value) throw new Error(`read-back mismatch:\n  sent: ${value}\n  got:  ${got}`);
   console.log('publish: OK (read-back matches)');
 }
 

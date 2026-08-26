@@ -86,11 +86,15 @@ async function loadKeys() {
 }
 
 async function cmdKeygen() {
-  try {
-    await fs.access(PRIV_PATH);
+  // ENOENT だけ「未作成 = 新規生成 OK」。権限エラーやロックなど他エラーは既存扱いにして即停止。
+  const st = await fs.stat(PRIV_PATH).catch(e => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+  if (st) {
     console.error(`ERROR: ${PRIV_PATH} already exists. Refusing to overwrite.`);
     process.exit(1);
-  } catch { /* not exists = OK */ }
+  }
 
   await fs.mkdir(KEY_DIR, { recursive: true, mode: 0o700 });
   await fs.chmod(KEY_DIR, 0o700);
